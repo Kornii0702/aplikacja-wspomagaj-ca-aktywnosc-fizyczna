@@ -1,6 +1,7 @@
 
 package com.example.inzynierka
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -27,6 +28,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import com.example.inzynierka.ui.theme.ActivityItem
 import com.example.inzynierka.ui.theme.NoteItem
 import com.google.firebase.firestore.FirebaseFirestore
 
@@ -74,123 +76,122 @@ class HomeActivity : ComponentActivity() {
 @Composable
 fun HomeScreen(auth: FirebaseAuth, db: FirebaseFirestore, modifier: Modifier = Modifier) {
     val ctx = LocalContext.current
-    val darkMode by ThemeManager.isDarkMode.collectAsState()
     val user = auth.currentUser ?: return
 
-    var noteText by remember { mutableStateOf("") }
-    var notesList by remember { mutableStateOf(listOf<NoteItem>()) }
+    var allActivities by remember { mutableStateOf(listOf<ActivityItem>()) }
 
-    // Load notes when screen opens
+    // Load my activities + followed users' activities
     DisposableEffect(Unit) {
-        val listener = db.collection("users")
+        val myActivitiesListener = db.collection("users")
             .document(user.uid)
-            .collection("notes")
-            .orderBy("timestamp")
-            .addSnapshotListener { snapshot, _ ->
-                if (snapshot != null) {
-                   notesList = snapshot.documents.mapNotNull { doc ->
-                   val text = doc.getString("text")
-                   if (text != null) NoteItem(id = doc.id, text = text) else null
-                   }
-                }
+            .collection("activities")
+            .addSnapshotListener { mySnapshot, _ ->
+                val myActivities = mySnapshot?.documents?.mapNotNull { doc ->
+                    ActivityItem(
+                        id = doc.id,
+                        title = doc.getString("title") ?: "Untitled Run",
+                        userName = doc.getString("userName") ?: (user.displayName ?: "You"),
+                        distanceMeters = doc.getDouble("distanceMeters") ?: 0.0,
+                        durationSeconds = doc.getLong("durationSeconds") ?: 0L,
+                        averagePace = doc.getDouble("averagePace") ?: 0.0,
+                        startTime = doc.getDate("startTime")?.toString() ?: ""
+                    )
+                } ?: emptyList()
+
+                // Fetch followed users and their activities
+                db.collection("users").document(user.uid)
+                    .collection("following")
+                    .get()
+                    .addOnSuccessListener { following ->
+                        val followedIds = following.documents.map { it.id }
+
+                        if (followedIds.isEmpty()) {
+                            // Only my activities
+                            allActivities = myActivities.sortedByDescending { it.startTime }
+                            return@addOnSuccessListener
+                        }
+
+                        val combined = mutableListOf<ActivityItem>()
+                        combined.addAll(myActivities)
+
+                        var loadedCount = 0
+                        followedIds.forEach { followedId ->
+                            db.collection("users").document(followedId)
+                                .collection("activities")
+                                .get()
+                                .addOnSuccessListener { result ->
+                                    result.documents.mapNotNullTo(combined) { doc ->
+                                        ActivityItem(
+                                            id = doc.id,
+                                            title = doc.getString("title") ?: "Untitled Run",
+                                            userName = doc.getString("userName") ?: "Unknown",
+                                            distanceMeters = doc.getDouble("distanceMeters") ?: 0.0,
+                                            durationSeconds = doc.getLong("durationSeconds") ?: 0L,
+                                            averagePace = doc.getDouble("averagePace") ?: 0.0,
+                                            startTime = doc.getDate("startTime")?.toString() ?: ""
+                                        )
+                                    }
+                                    loadedCount++
+                                    if (loadedCount == followedIds.size) {
+                                        allActivities = combined.sortedByDescending { it.startTime }
+                                    }
+                                }
+                        }
+                    }
             }
-        onDispose { listener.remove() }
+
+        onDispose {
+            myActivitiesListener.remove()
+        }
     }
 
+    // UI
     Column(
         modifier = modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp, vertical = 8.dp), // smaller padding
-        verticalArrangement = Arrangement.Top, // 👈 key change — start at top, not center
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.Top,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Title
-        Text(
-            text = "🏠 Home Screen",
-            style = MaterialTheme.typography.headlineSmall
-        )
-        Text(
-            text = notesList.size.toString()
-        )
-
+        Text("🏃 Your Feed", style = MaterialTheme.typography.headlineSmall)
         Spacer(Modifier.height(16.dp))
 
-        // Dark Mode switch
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center
-        ) {
-            Text("Dark Mode")
-            Spacer(Modifier.width(12.dp))
-            Switch(
-                checked = darkMode,
-                onCheckedChange = { ThemeManager.setDarkMode(ctx, it) }
-            )
-        }
-
-        Spacer(Modifier.height(24.dp))
-
-        // Note input
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            OutlinedTextField(
-                value = noteText,
-                onValueChange = { noteText = it },
-                label = { Text("Write a note...") },
-                modifier = Modifier.weight(1f)
-            )
-            Button(
-                onClick = {
-                    if (noteText.isNotBlank()) {
-                        addNoteForUser(db, user.uid, noteText) { newNote ->
-                            noteText = ""
-
-                        }
-                    }
-                }
+        if (allActivities.isEmpty()) {
+            Text("No activities yet!", style = MaterialTheme.typography.bodyLarge)
+        } else {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text("Add")
-            }
-        }
-
-        Spacer(Modifier.height(16.dp))
-
-        // Make list scrollable
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f), // 👈 lets list expand and scroll inside available space
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            items(notesList) { note ->
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
-                ) {
-                    Row(
+                items(allActivities) { activity ->
+                    Card(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                            .padding(horizontal = 4.dp),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                        onClick = {
+                            val intent = Intent(ctx, ShowPhysicalRecordWindowActivity::class.java)
+                            intent.putExtra("activityId", activity.id)
+                            ctx.startActivity(intent)
+                        }
                     ) {
-                        Text(
-                            text = note.text,
-                            style = MaterialTheme.typography.bodyLarge,
-                            modifier = Modifier.weight(1f)
-                        )
-
-                        Button(
-                            onClick = {
-                                deleteNoteForUser(db, user.uid, note.id) {
-                                    notesList = notesList.filterNot { it.id == note.id }
-                                }
-                            }
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Text("delete")
+                            Text(activity.title, style = MaterialTheme.typography.titleMedium)
+                            Text("User: ${activity.userName}", style = MaterialTheme.typography.bodyMedium)
+                            Text("Date: ${activity.startTime}", style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                "Distance: %.2f km".format(activity.distanceMeters / 1000),
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            Text(
+                                "Duration: ${formatTime(activity.durationSeconds)}",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
                         }
                     }
                 }
@@ -198,40 +199,10 @@ fun HomeScreen(auth: FirebaseAuth, db: FirebaseFirestore, modifier: Modifier = M
         }
     }
 }
-    private fun deleteNoteForUser(
-    db: FirebaseFirestore,
-    userId: String,
-    noteId: String,
-    onComplete: () -> Unit
-) {
-    db.collection("users")
-        .document(userId)
-        .collection("notes")
-        .document(noteId)
-        .delete()
-        .addOnSuccessListener { onComplete() }
-        .addOnFailureListener { exception ->  exception.printStackTrace() }
-}
-
-
-private fun addNoteForUser(
-    db: FirebaseFirestore,
-    userId: String,
-    text: String,
-    onComplete: (NoteItem) -> Unit // ✅ now lambda accepts a NoteItem
-) {
-    val noteData = hashMapOf(
-        "text" to text,
-        "timestamp" to System.currentTimeMillis()
-    )
-
-    db.collection("users")
-        .document(userId)
-        .collection("notes")
-        .add(noteData)
-        .addOnSuccessListener { doc ->
-            onComplete(NoteItem(id = doc.id, text = text))
-        }
+private fun formatTime(seconds: Long): String {
+    val minutes = seconds / 60
+    val sec = seconds % 60
+    return String.format("%02d:%02d", minutes, sec)
 }
 
 

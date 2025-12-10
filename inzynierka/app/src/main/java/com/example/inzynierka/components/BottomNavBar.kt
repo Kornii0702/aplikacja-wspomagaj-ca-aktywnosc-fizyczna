@@ -9,17 +9,23 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.IntRect
 import com.example.inzynierka.HomeActivity
 import com.example.inzynierka.RecordActivity
 import com.example.inzynierka.ProfileActivity
+import com.example.inzynierka.UserListActivity
+import com.example.inzynierka.UserListScreen
 
 sealed class NavItem(val title: String, val icon: ImageVector) {
     object Home : NavItem("Home", Icons.Default.Home)
     object Record : NavItem("Record", Icons.Default.List)
     object Profile : NavItem("Profile", Icons.Default.Person)
+
+    object Users: NavItem("Users", Icons.Default.Search)
 }
 
 @Composable
@@ -27,7 +33,7 @@ fun BottomNavigationBar(currentRoute: String) {
     val ctx = LocalContext.current
 
     BottomNavigation {
-        val items = listOf(NavItem.Home, NavItem.Record, NavItem.Profile)
+        val items = listOf(NavItem.Home, NavItem.Record, NavItem.Users, NavItem.Profile)
 
         items.forEach { item ->
             BottomNavigationItem(
@@ -45,6 +51,10 @@ fun BottomNavigationBar(currentRoute: String) {
                         is NavItem.Profile -> {
                             if (currentRoute != "Profile")
                                 ctx.startActivity(Intent(ctx, ProfileActivity::class.java))
+                        }
+                        is NavItem.Users -> {
+                            if (currentRoute != "Users")
+                                ctx.startActivity(Intent(ctx, UserListActivity::class.java))
                         }
                     }
                 },

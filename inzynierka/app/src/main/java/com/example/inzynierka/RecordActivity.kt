@@ -1,6 +1,7 @@
 package com.example.inzynierka
 
 import android.Manifest
+import android.R
 import android.content.pm.PackageManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -40,11 +41,11 @@ import java.util.UUID
 
 class RecordActivity : ComponentActivity() {
 
-
+    private lateinit var auth: FirebaseAuth
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
+        auth = FirebaseAuth.getInstance()
         // Initialize OSM configuration
         Configuration.getInstance().load(
             applicationContext,
@@ -58,7 +59,11 @@ class RecordActivity : ComponentActivity() {
 
             AppTheme(darkTheme = darkMode) {
                 Scaffold(
-                    topBar = { AppTopBar(userName = "User") },
+                    topBar = {  AppTopBar(
+                        userName = auth.currentUser?.displayName
+                            ?: auth.currentUser?.email?.substringBefore('@')
+                            ?: "User"
+                    ) },
                     bottomBar = { BottomNavigationBar(currentRoute = "Record") }
                 ) { padding ->
                     RecordScreen(Modifier.padding(padding))
@@ -73,10 +78,16 @@ fun RecordScreen(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     var showTimer by remember { mutableStateOf(false) }
 
+
     val mapView = remember {
         MapView(context).apply {
             setTileSource(org.osmdroid.tileprovider.tilesource.TileSourceFactory.MAPNIK)
             setMultiTouchControls(true)
+            // ✅ Allow full map movement
+            setScrollableAreaLimitDouble(null)
+            // Optional: smoother animations
+            isHorizontalMapRepetitionEnabled = true
+            isVerticalMapRepetitionEnabled = false
         }
     }
 
@@ -119,6 +130,7 @@ fun RecordScreen(modifier: Modifier = Modifier) {
                 .height(56.dp)
         ) {
             Text("Start Activity")
+            mapView.overlays.clear()
         }
 
         // Timer + tracking overlay
@@ -137,10 +149,20 @@ fun TimerOverlay(mapView: MapView, onClose: () -> Unit) {
     var timeInSeconds by remember { mutableStateOf(0L) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    var title by remember { mutableStateOf(String()) }
+
+
+    OutlinedTextField(
+        value = title,
+        onValueChange = { title = it },
+        label = { Text("Activity title") },
+        modifier = Modifier.fillMaxWidth()
+    )
 
     val auth = FirebaseAuth.getInstance()
     val db = FirebaseFirestore.getInstance()
     val user = auth.currentUser
+    val displayName =  user?.email?.substringBefore('@') ?: "User"
 
     // For tracking user path
     val routeLine = remember { Polyline().apply { color = android.graphics.Color.RED; width = 8f } }
@@ -248,6 +270,8 @@ fun TimerOverlay(mapView: MapView, onClose: () -> Unit) {
                     val avgPace = if (distanceMeters > 0) timeInSeconds / (distanceMeters / 1000) else 0.0
 
                     val activityData = hashMapOf(
+                        "title" to title.ifBlank { "Untitled Run" },
+                        "userName" to displayName,
                         "startTime" to startTime,
                         "endTime" to endTime,
                         "durationSeconds" to timeInSeconds,
@@ -255,6 +279,7 @@ fun TimerOverlay(mapView: MapView, onClose: () -> Unit) {
                         "averagePace" to avgPace,
                         "route" to trackedPoints.map { mapOf("lat" to it.latitude, "lng" to it.longitude) }
                     )
+
 
                     db.collection("users")
                         .document(userId)
