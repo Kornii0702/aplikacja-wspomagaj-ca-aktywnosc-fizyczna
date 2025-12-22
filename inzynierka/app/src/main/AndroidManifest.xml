@@ -16,9 +16,12 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Inzynierka">
         <activity
-            android:name=".PhisicalWindowActivity"
+            android:name=".UserListActivity"
             android:exported="false" />
-        <!-- <activity -->
+        <activity
+            android:name=".SavePhisicalRecordActivity"
+            android:exported="false" />
+        <activity android:name=".ShowPhysicalRecordWindowActivity" /> <!-- <activity -->
         <!-- android:name=".ThemeManager" -->
         <!-- android:exported="false" /> -->
         <activity
